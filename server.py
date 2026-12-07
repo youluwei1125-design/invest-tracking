@@ -845,8 +845,8 @@ class Handler(BaseHTTPRequestHandler):
                     }) if not match["event"].get("demo_data")][:3]
                     for match in event_candidates:
                         match["evidence_context"] = [dict(source) for source in db.execute(
-                            """SELECT id, title, source_name, classification, relation, claim_text,
-                                      evidence_weight, excerpt, published_at
+                            """SELECT id, title, source_name, original_url, retrieval_provider,
+                                      classification, relation, claim_text, evidence_weight, excerpt, published_at
                                FROM sources WHERE event_id = ?
                                ORDER BY COALESCE(published_at, captured_at) DESC LIMIT 5""",
                             (match["event"]["id"],),
@@ -888,12 +888,35 @@ class Handler(BaseHTTPRequestHandler):
                     }) if not match["event"].get("demo_data")][:3]
                     for match in event_candidates:
                         match["evidence_context"] = [dict(source) for source in db.execute(
-                            """SELECT id, title, source_name, classification, relation, claim_text,
-                                      evidence_weight, excerpt, published_at
+                            """SELECT id, title, source_name, original_url, retrieval_provider,
+                                      classification, relation, claim_text, evidence_weight, excerpt, published_at
                                FROM sources WHERE event_id = ?
                                ORDER BY COALESCE(published_at, captured_at) DESC LIMIT 5""",
                             (match["event"]["id"],),
                         )]
+                    candidate_url = str(candidate.get("original_url") or "").strip()
+                    duplicate_source = next((
+                        (match, source) for match in event_candidates
+                        for source in match.get("evidence_context", [])
+                        if candidate_url and candidate_url == str(source.get("original_url") or "").strip()
+                    ), None)
+                    if duplicate_source:
+                        match, source = duplicate_source
+                        providers = [part.strip() for part in str(source.get("retrieval_provider") or "").split(",") if part.strip()]
+                        provider = str(candidate.get("provider") or "").strip()
+                        if provider and provider not in providers:
+                            providers.append(provider)
+                        with connect() as db:
+                            db.execute("UPDATE sources SET retrieval_provider = ? WHERE id = ?",
+                                       (",".join(providers), source["id"]))
+                            db.execute("UPDATE intake_candidates SET status = '已归档', event_id = ? WHERE id = ? AND status = '待研判'",
+                                       (match["event"]["id"], candidate_id))
+                        labels = {"ifind": "iFinD", "fuyao": "扶摇"}
+                        self.send_json({"candidate_id": candidate_id, "processed": True, "duplicate_source": True,
+                                        "event_id": match["event"]["id"],
+                                        "source_id": source["id"], "needs_review": False,
+                                        "message": "该原文链接已在此事件中归档；已补记检索平台（" + "、".join(labels.get(x, x) for x in providers) + "），不重复计为独立证据。"})
+                        return
                 try:
                     analysis = analyze_candidate_with_bailian(candidate, event_candidates)
                 except RuntimeError as error:
@@ -903,6 +926,49 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 matched_event_id = analysis.get("event_match_id")
                 claims = analysis.get("claims") or []
+                if not matched_event_id:
+                    candidate_title = str(candidate.get("title", "")).strip()
+                    exact_title_match = next((item for item in event_candidates
+                        if candidate_title == str(item["event"].get("title", "")).strip()
+                        or any(candidate_title == str(source.get("title", "")).strip()
+                               for source in item.get("evidence_context", []))), None)
+                    if exact_title_match:
+                        matched_event_id = exact_title_match["event"]["id"]
+                        analysis["event_match_id"] = matched_event_id
+                        analysis["event_match_reason"] = "与既有事件标题/来源标题完全一致；同一 URL 的重复发现不视作独立证据。"
+                if not claims:
+                    # Narrow fallback for headlines that quote an exact sentence from
+                    # the excerpt. It records only that the source reported the quote,
+                    # assigns weak weight, and can never change the event conclusion.
+                    title_parts = re.split(r"[：:]", str(candidate.get("title", "")), maxsplit=1)
+                    excerpt = str(candidate.get("excerpt", ""))
+                    quote = title_parts[1].strip() if len(title_parts) == 2 else ""
+                    is_reported_news = candidate.get("source_type") == "新闻"
+                    rumor_or_forecast = re.search(r"传闻|网传|据传|疑似|或将|有望|预计|可能", quote)
+                    if is_reported_news and 8 <= len(quote) <= 80 and quote in excerpt and not rumor_or_forecast:
+                        entity_name = title_parts[0].strip()
+                        analysis["claims"] = [{
+                            "claim_text": f"该来源报道引用公司答复称：{quote}",
+                            "classification": "事实",
+                            "evidence_quote": quote,
+                            "evidence_source_ids": [candidate["id"]],
+                            "relation": "待核实",
+                            "evidence_weight": "弱",
+                            "weight_reason": "标题陈述在摘录中逐字出现，但原始发布方或互动平台记录尚未核验；仅记录为来源线索，不代表公司当前计划已确认。"
+                        }]
+                        analysis["state_change"] = "no_change"
+                        analysis["state_claim_index"] = 0
+                        analysis["proposed_status"] = ""
+                        analysis["proposed_conclusion"] = ""
+                        analysis["reason"] = "采用逐字标题回退，仅归档弱权重待核实线索；不更新当前事件结论。"
+                        analysis["needs_human_review"] = False
+                        analysis["extraction_method"] = "verbatim_headline_fallback"
+                        if not matched_event_id:
+                            analysis["new_event_title"] = str(candidate.get("title", "")).strip()
+                            analysis["new_event_category"] = "公司回应"
+                            analysis["new_event_entity_name"] = entity_name
+                            analysis["new_event_ticker"] = str(candidate.get("ticker") or "")
+                        claims = analysis["claims"]
                 create_event = not matched_event_id
                 if create_event and not str(analysis.get("new_event_title", "")).strip():
                     self.send_json({"candidate_id": candidate_id, "processed": False, "analysis": analysis,

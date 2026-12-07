@@ -15,6 +15,11 @@ function sourceWebsiteLink(url) {
     return `<a href="${escapeHtml(parsed.href)}" target="_blank" rel="noreferrer">打开原文 · ${escapeHtml(host)} ↗</a>`;
   } catch { return '<span class="missing-source-link">原始网页链接无效</span>'; }
 }
+function providerLabel(value) {
+  if (!value) return "";
+  const names = { ifind: "iFinD", fuyao: "扶摇" };
+  return String(value).split(",").map(item => names[item.trim()] || item.trim()).filter(Boolean).join("、");
+}
 function formatTime(value) {
   if (!value) return "未提供";
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return escapeHtml(value);
@@ -50,7 +55,7 @@ function heading(kicker, title, subtitle, action = "") {
   return `<div class="page-heading"><div><div class="eyebrow">${kicker}</div><h1>${title}</h1><p>${subtitle}</p></div>${action}</div>`;
 }
 function banner() {
-  return `<div class="demo-banner"><span class="banner-icon">!</span><div><strong>本地演示环境</strong><span>初始化记录为构造数据；新录入材料请保留出处并区分事实、观点与传闻。</span></div><span class="banner-tag">DEMO</span></div>`;
+  return `<div class="demo-banner"><span class="banner-icon">!</span><div><strong>本地演示环境</strong><span>页面含构造场景与真实来源样例；来源缺项会明确标出，状态变化需经过最终确认。</span></div><span class="banner-tag">DEMO</span></div>`;
 }
 function addSourceButton(label = "＋ 手动补充证据") {
   return `<button class="button button-secondary" id="add-source">${label}</button>`;
@@ -125,10 +130,10 @@ function renderEventDetail(event) {
       <h2>${escapeHtml(data.title)}</h2><div class="entity-row">${(data.entities || []).map(entity => `<span class="entity-chip">${escapeHtml(entity.name)} <small>${escapeHtml(entity.ticker || "")}</small></span>`).join("") || '<span class="entity-chip">暂未关联标的</span>'}<span class="relation-note">与关注标的的关联见「关注标的」</span></div>
       <div class="current-conclusion"><div class="conclusion-label"><span class="conclusion-icon">◉</span>当前状态 · ${escapeHtml(data.status)}</div><strong>${escapeHtml(data.status === "已否认" ? "相关信息已被否认，请以原始证据为准" : data.status === "已更正" ? "原有信息已更正，查看后续版本" : data.status === "存在冲突" ? "证据存在冲突，暂不形成单一结论" : data.status === "已过期" ? "材料已过期，当前状态需要重新核实" : "根据当前材料更新，结论仍需结合证据判断")}</strong><p>${escapeHtml(data.summary)}</p></div>
       <div class="timeline-heading"><div><h3>来源证据</h3><p>事件发生、披露、抓取和材料更新时间分别记录</p></div><button class="text-button" id="add-related-source">＋ 补充材料</button></div>
-      ${sources.length ? `<div class="timeline">${sources.map(source => `<article class="timeline-item"><div class="timeline-rail"><span class="timeline-dot ${typeClass[source.source_type] || ""}"></span></div><div class="source-card"><div class="source-top"><span class="source-type ${typeClass[source.source_type] || ""}">${escapeHtml(source.source_type)}</span><span class="classification">${escapeHtml(source.classification)}</span><span class="weight-label">对判断的权重 ${escapeHtml(source.evidence_weight || "未评估")}</span><span class="relation ${relationClass[source.relation] || ""}">${escapeHtml(source.relation)}</span></div><h4>${escapeHtml(source.title)}</h4><div class="source-name">原始来源：${escapeHtml(source.source_name)}${source.retrieval_provider ? ` · 检索平台：${escapeHtml(source.retrieval_provider === "fuyao" ? "扶摇" : "iFinD")}` : source.demo_data ? " · 构造示例" : " · 人工补充"}</div>${source.claim_text ? `<div class="claim-box"><strong>对应关键判断</strong><span>${escapeHtml(source.claim_text)}</span></div>` : ""}${source.evidence_quote ? `<blockquote>原文引用：${escapeHtml(source.evidence_quote)}</blockquote>` : ""}${source.weight_reason ? `<small class="weight-reason">权重理由：${escapeHtml(source.weight_reason)}</small>` : ""}<blockquote>${escapeHtml(source.excerpt)}</blockquote><div class="source-times"><span>事件发生 ${formatTime(source.event_time)}</span><span>披露 ${formatTime(source.published_at)}</span></div><div class="source-foot"><span>抓取 ${formatTime(source.captured_at)}</span><span>材料更新 ${formatTime(source.updated_at)}</span>${sourceWebsiteLink(source.original_url)}</div></div></article>`).join("")}</div>` : '<div class="empty-state">还没有来源材料</div>'}
+      ${sources.length ? `<div class="timeline">${sources.map(source => `<article class="timeline-item"><div class="timeline-rail"><span class="timeline-dot ${typeClass[source.source_type] || ""}"></span></div><div class="source-card"><div class="source-top"><span class="source-type ${typeClass[source.source_type] || ""}">${escapeHtml(source.source_type)}</span><span class="classification">${escapeHtml(source.classification)}</span><span class="weight-label">对判断的权重 ${escapeHtml(source.evidence_weight || "未评估")}</span><span class="relation ${relationClass[source.relation] || ""}">${escapeHtml(source.relation)}</span></div><h4>${escapeHtml(source.title)}</h4><div class="source-name">原始来源：${escapeHtml(source.source_name)}${source.retrieval_provider ? ` · 检索平台：${escapeHtml(providerLabel(source.retrieval_provider))}` : source.demo_data ? " · 构造示例" : " · 人工补充"}</div>${source.claim_text ? `<div class="claim-box"><strong>对应关键判断</strong><span>${escapeHtml(source.claim_text)}</span></div>` : ""}${source.evidence_quote ? `<blockquote>原文引用：${escapeHtml(source.evidence_quote)}</blockquote>` : ""}${source.weight_reason ? `<small class="weight-reason">权重理由：${escapeHtml(source.weight_reason)}</small>` : ""}<blockquote>${escapeHtml(source.excerpt)}</blockquote><div class="source-times"><span>事件发生 ${formatTime(source.event_time)}</span><span>披露 ${formatTime(source.published_at)}</span></div><div class="source-foot"><span>抓取 ${formatTime(source.captured_at)}</span><span>材料更新 ${formatTime(source.updated_at)}</span>${sourceWebsiteLink(source.original_url)}</div></div></article>`).join("")}</div>` : '<div class="empty-state">还没有来源材料</div>'}
       <div class="timeline-heading version-heading"><div><h3>事件版本与状态变化</h3><p>新材料不会覆盖历史记录</p></div><span class="count-pill">${versions.length} 个节点</span></div>
       <div class="version-list">${versions.map(version => `<div class="version-row"><span class="version-mark"></span><div><strong>${escapeHtml(version.change_type)} → ${escapeHtml(version.status)}</strong><p>${escapeHtml(version.summary)}</p><small>${formatTime(version.created_at)}</small></div></div>`).join("")}</div>
-      <div class="provenance-note"><span>ⓘ</span>演示材料均为虚构数据。正式使用时，核心结论需能回溯原始字段或原文，且说明来源、时点、单位与统计口径。</div>`;
+      <div class="provenance-note"><span>ⓘ</span>构造场景已标注；真实来源样例保留原文链接与时间字段。核心结论需能回溯原文、来源和时点，缺失信息不会补造。</div>`;
     document.querySelector("#add-related-source").addEventListener("click", () => openSourceDialog(data.id));
   }).catch(error => { detail.innerHTML = `<div class="error-state"><strong>暂时无法加载事件详情</strong><span>${escapeHtml(error.message)}</span></div>`; });
 }

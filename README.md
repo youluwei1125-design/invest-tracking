@@ -14,6 +14,12 @@ python3 server.py
 
 数据源和模型密钥可放在本地 `.env.local`（参考 `.env.example`），服务启动时读取且不会写入日志；该文件已加入 Git 忽略。扶摇使用 `FUYAO_API_KEY`。百炼需要配置华北2（北京）地域的 `DASHSCOPE_API_KEY` 和与该 Key 所属业务空间一致的 `BAILIAN_WORKSPACE_ID`，通过该业务空间的专属域名调用；模型默认固定为 `qwen3.7-plus-2026-05-26`。不要把密钥提交到仓库、前端或聊天中。
 
+## 发布公开演示
+
+仓库附有 Render Blueprint 配置 `render.yaml`，可从 GitHub 仓库创建 Python Web Service，健康检查路径为 `/api/health`。将代码推送到自己的 GitHub 仓库后，在 Render 选择该仓库并按 Blueprint 部署；部署成功后使用 Render 提供的 `onrender.com` 地址。公开演示会启动构造数据，不包含本机 `data/events.sqlite3` 或 `.env.local`。
+
+为控制演示配置，Blueprint 默认使用 Render Free 实例和 `/tmp/events.sqlite3`。Free 实例的本地文件系统不保证持久保存；服务重启或重新部署后，演示中的操作数据可能重置。需要持久保存时，应改用支持持久磁盘的付费实例或托管数据库。扶摇和百炼密钥只能在 Render 的服务环境变量中单独配置；不要提交到 GitHub。官方 iFinD MCP Skill 目前安装在本机 Codex 环境，不能随本 Blueprint 自动迁移到 Render，因此公开演示中的 iFinD 实时查询状态需按未部署处理。
+
 ## 当前产品选择
 
 - 轻量全栈：服务端负责事件、来源和关注标的的读取/写入，SQLite 保存数据，浏览器负责交互展示。

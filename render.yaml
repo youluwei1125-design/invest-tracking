@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: investment-event-evidence-timeline
+    runtime: python
+    plan: free
+    buildCommand: echo "No third-party dependencies to install"
+    startCommand: python server.py
+    healthCheckPath: /api/health
+    envVars:
+      - key: EVENT_DB_PATH
+        value: /tmp/events.sqlite3

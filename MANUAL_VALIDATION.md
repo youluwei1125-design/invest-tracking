@@ -45,7 +45,8 @@
 
 ## 发布与仓库状态
 
-- 本地产品服务：`PORT=8001 python3 server.py`；SQLite 数据库在 `data/events.sqlite3`。
-- Sites 项目已登记为公开访问，但源码仓库连接因执行环境禁用外网 DNS/Git 未完成，当前没有 live URL，不能将预期 URL 当作已发布地址。
-- 本地项目已初始化 Git，但尚无远程仓库；不得把 `.env.local`、API Key、SQLite 运行数据或含受限数据的文件加入公开仓库。
-- 提交前必须重新确认公网部署、非本机访问、密钥排除、接口异常和回归场景。若不能在截止时间前部署，应如实提交本地 Web 运行方式和未完成说明，不能声称已满足“公开可访问 URL”。
+- 当前本机预览：`http://localhost:8002/`；常规启动命令为 `python3 server.py`，SQLite 数据库位于 `data/events.sqlite3`。
+- Render Blueprint 配置已加入仓库根目录 `render.yaml`；公开服务尚未创建，当前没有 live URL。
+- 本地 Git 分支为 `main`，最新产品提交为 `7b972f9`，部署配置提交为 `24efe7d`；尚无远程仓库地址。
+- `.env.local` 和 `data/events.sqlite3` 已被 Git 忽略；只跟踪 `.env.example` 模板。公开推送前仍需核验密钥排除和非本机访问。
+- 部署后仍需验证公开 URL、接口异常处理和主链路回归。未完成的检查不可记为通过。

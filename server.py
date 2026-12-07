@@ -216,7 +216,7 @@ def analyze_candidate_with_bailian(candidate: dict, event_candidates: list[dict]
 def fuyao_status() -> dict:
     configured = bool(fuyao_key())
     if not configured:
-        return {"configured": False, "state": "missing_credentials", "detail": "本地 .env.local 缺少扶摇 API Key。"}
+        return {"configured": False, "state": "missing_credentials", "detail": "运行环境未配置扶摇 API Key。"}
     check_path = ROOT / "data" / "provider_checks" / "fuyao.json"
     try:
         check = json.loads(check_path.read_text(encoding="utf-8"))
@@ -227,7 +227,7 @@ def fuyao_status() -> dict:
                     "detail": f"只读新闻查询自检通过（返回 {check.get('item_count', 0)} 条）。"}
     except (OSError, ValueError, TypeError, json.JSONDecodeError):
         pass
-    return {"configured": True, "state": "configured_unverified", "detail": "本地已配置 API Key，等待真实只读查询自检。"}
+    return {"configured": True, "state": "configured_unverified", "detail": "扶摇 API Key 已配置，等待真实只读查询验证。"}
 
 
 def ifind_skill_status() -> dict:
@@ -817,7 +817,16 @@ class Handler(BaseHTTPRequestHandler):
                                 "provider_code": upstream.get("code"), "request_id": upstream.get("request_id")}, 502)
                 return
             data = upstream.get("data") or {}
-            staged = stage_candidates("fuyao", data.get("items", []), ticker=thscode)
+            items = data.get("items", [])
+            check_path = ROOT / "data" / "provider_checks" / "fuyao.json"
+            try:
+                check_path.parent.mkdir(parents=True, exist_ok=True)
+                check_path.write_text(json.dumps({"ok": True, "checked_at": now_iso(),
+                                                 "item_count": len(items), "thscode": thscode},
+                                                 ensure_ascii=False), encoding="utf-8")
+            except OSError:
+                pass
+            staged = stage_candidates("fuyao", items, ticker=thscode)
             self.send_json({"provider": "fuyao", "thscode": thscode, "request_id": upstream.get("request_id"),
                             "items": staged, "has_more": data.get("has_more"), "offset": data.get("offset")})
             return

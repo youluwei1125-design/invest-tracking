@@ -630,6 +630,7 @@ def initialize() -> None:
         watch_count = db.execute("SELECT COUNT(*) FROM watchlist").fetchone()[0]
         if watch_count == 0:
             db.execute("INSERT INTO watchlist VALUES (?, ?, ?)", ("000000.SZ", "示例科技", now_iso()))
+        ensure_demo_speculation_example(db)
 
 
 def seed_demo_data(db: sqlite3.Connection) -> None:
@@ -653,6 +654,23 @@ def seed_demo_data(db: sqlite3.Connection) -> None:
          "【构造数据】未经证实的市场说法，不作为事实依据。", 1),
     ]
     db.executemany("INSERT INTO sources (id, event_id, source_name, source_type, title, original_url, published_at, captured_at, event_time, updated_at, classification, relation, claim_text, evidence_weight, excerpt, demo_data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+
+
+def ensure_demo_speculation_example(db: sqlite3.Connection) -> None:
+    """Keep one clearly fictional conditional inference to demonstrate the fourth class."""
+    if not db.execute("SELECT 1 FROM events WHERE id = 'demo-event-001' AND demo_data = 1").fetchone():
+        return
+    db.execute(
+        """INSERT OR IGNORE INTO sources
+           (id, event_id, source_name, source_type, title, original_url, published_at,
+            captured_at, event_time, updated_at, classification, relation, claim_text,
+            evidence_weight, excerpt, demo_data)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        ("demo-source-004", "demo-event-001", "示例研究员", "研报",
+         "示例：对审批进度的条件推测", None, "2026-12-05T12:00:00+08:00", now_iso(),
+         None, None, "推测", "补充", "若审批进度不及预期，交易完成时间可能后移", "弱",
+         "【构造数据】若后续审批进度不及预期，交易完成时间可能后移；这是基于假设条件的推演，并非未经证实的市场消息。", 1),
+    )
 
 
 class Handler(BaseHTTPRequestHandler):

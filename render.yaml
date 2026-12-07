@@ -9,3 +9,11 @@ services:
     envVars:
       - key: EVENT_DB_PATH
         value: /tmp/events.sqlite3
+      - key: FUYAO_API_KEY
+        sync: false
+      - key: DASHSCOPE_API_KEY
+        sync: false
+      - key: BAILIAN_WORKSPACE_ID
+        sync: false
+      - key: IFIND_MCP_AUTH_TOKEN
+        sync: false

@@ -231,9 +231,22 @@ def fuyao_status() -> dict:
 
 
 def ifind_skill_status() -> dict:
-    """Report local iFinD Skill setup without returning its credential."""
+    """Report hosted MCP credentials or local Skill setup without exposing secrets."""
+    hosted_token = os.environ.get("IFIND_MCP_AUTH_TOKEN", "").strip()
     config_path = Path.home() / ".agents/skills/ifind-finance-data/config/mcp_config.json"
     check_path = ROOT / "data" / "provider_checks" / "ifind.json"
+    if hosted_token:
+        try:
+            check = json.loads(check_path.read_text(encoding="utf-8"))
+            checked_at = datetime.fromisoformat(check.get("checked_at", ""))
+            age_seconds = (datetime.now(timezone.utc) - checked_at.astimezone(timezone.utc)).total_seconds()
+            if check.get("ok") is True and age_seconds < 7 * 24 * 60 * 60:
+                return {"installed": True, "configured": True, "state": "connected",
+                        "checked_at": check["checked_at"], "detail": "线上 iFinD MCP 查询最近验证成功。"}
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            pass
+        return {"installed": True, "configured": True, "state": "configured_unverified",
+                "detail": "线上 iFinD MCP 凭据已配置，等待真实查询验证。"}
     if not config_path.is_file():
         return {"installed": False, "configured": False, "state": "skill_not_installed",
                 "detail": "未检测到官方 iFinD Skill。"}
@@ -261,7 +274,10 @@ def ifind_skill_status() -> dict:
 
 
 def call_ifind_news(tool_name: str, params: dict) -> dict:
-    """Call the installed official Skill without exposing its credential."""
+    """Call hosted iFinD MCP with a Render secret, or fall back to the local official Skill."""
+    hosted_token = os.environ.get("IFIND_MCP_AUTH_TOKEN", "").strip()
+    if hosted_token:
+        return call_ifind_mcp_http(tool_name, params, hosted_token)
     skill_root = Path.home() / ".agents/skills/ifind-finance-data"
     script = skill_root / "scripts" / "call-node.js"
     node_bin = shutil.which("node")
@@ -296,6 +312,61 @@ def call_ifind_news(tool_name: str, params: dict) -> dict:
             raise RuntimeError(f"iFinD 查询失败{f'（{code}）' if code is not None else ''}：{message or '服务返回错误'}")
         raise RuntimeError("iFinD 查询失败；请检查账号权限或稍后重试。")
     return response
+
+
+def call_ifind_mcp_http(tool_name: str, params: dict, auth_token: str) -> dict:
+    """Call the official iFinD news MCP endpoint from hosted environments."""
+    endpoint = "https://api-mcp.51ifind.com:8643/ds-mcp-servers/hexin-ifind-ds-news-mcp"
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        "Authorization": auth_token,
+        "User-Agent": os.environ.get("IFIND_AGENT_NAME", "Codex").strip() or "Codex",
+    }
+    session_id = ""
+
+    def post(payload: dict, timeout: int = 60) -> tuple[dict, object]:
+        request_headers = dict(headers)
+        if session_id:
+            request_headers["Mcp-Session-Id"] = session_id
+        request = Request(endpoint, data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                          headers=request_headers, method="POST")
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                raw = response.read().decode("utf-8", errors="replace")
+                try:
+                    data = json.loads(raw) if raw.strip() else {}
+                except json.JSONDecodeError:
+                    data = {"raw": raw[:4000]}
+                return data, response.headers
+        except HTTPError as error:
+            detail = error.read().decode("utf-8", errors="replace")[:300]
+            raise RuntimeError(f"iFinD MCP 返回 HTTP {error.code}：{detail or '服务拒绝请求'}") from error
+        except (TimeoutError, URLError) as error:
+            raise RuntimeError("iFinD MCP 连接失败或超时，请检查 Render 出站网络及账号权限。") from error
+
+    initialized, response_headers = post({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                   "clientInfo": {"name": "investment-event-evidence-timeline", "version": "1.0.0"}},
+    }, timeout=30)
+    session_id = response_headers.get("Mcp-Session-Id", "")
+    if not session_id:
+        error = initialized.get("error", {}) if isinstance(initialized, dict) else {}
+        message = str(error.get("message", "初始化未返回 MCP 会话"))[:200] if isinstance(error, dict) else "初始化未返回 MCP 会话"
+        raise RuntimeError(f"iFinD MCP 初始化失败：{message}")
+    post({"jsonrpc": "2.0", "method": "notifications/initialized"}, timeout=15)
+    tool_list, _ = post({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, timeout=30)
+    tools = tool_list.get("result", {}).get("tools", []) if isinstance(tool_list, dict) else []
+    if not any(isinstance(tool, dict) and tool.get("name") == tool_name for tool in tools):
+        raise RuntimeError("iFinD MCP 当前账号未提供所需新闻/公告工具。")
+    result, _ = post({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                      "params": {"name": tool_name, "arguments": params}})
+    if not isinstance(result, dict) or "error" in result:
+        error = result.get("error", {}) if isinstance(result, dict) else {}
+        message = str(error.get("message", "工具调用失败"))[:240] if isinstance(error, dict) else "工具调用失败"
+        raise RuntimeError(f"iFinD MCP 查询失败：{message}")
+    return {"ok": True, "status_code": 200, "data": result}
 
 
 def normalize_ifind_news(response: dict, tool_name: str) -> dict:
@@ -1155,6 +1226,14 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     response = call_ifind_news(tool_name, params)
                     normalized = normalize_ifind_news(response, tool_name)
+                    check_path = ROOT / "data" / "provider_checks" / "ifind.json"
+                    try:
+                        check_path.parent.mkdir(parents=True, exist_ok=True)
+                        check_path.write_text(json.dumps({"ok": True, "checked_at": now_iso(),
+                                                         "news_tool_count": 1}, ensure_ascii=False),
+                                              encoding="utf-8")
+                    except OSError:
+                        pass
                     ticker_match = re.search(r"\b\d{6}\.(?:SH|SZ|BJ)\b", query.upper())
                     staged = stage_candidates("ifind", normalized.get("items", []), ticker=ticker_match.group(0) if ticker_match else "")
                 except RuntimeError as error:

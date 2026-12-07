@@ -869,9 +869,6 @@ class Handler(BaseHTTPRequestHandler):
                                 "note": "分析结果仅为建议；未保存来源、未更新事件状态，必须经过最终结论审核。"})
                 return
             if path == "/api/ai/process":
-                if not bailian_status().get("configured"):
-                    self.send_json({"error": "model_not_configured", "message": "尚未配置阿里云百炼模型。"}, 503)
-                    return
                 candidate_id = str(payload.get("candidate_id", "")).strip()
                 if not candidate_id:
                     self.send_json({"error": "candidate_id_required", "message": "请指定要处理的候选材料。"}, 400)
@@ -917,6 +914,9 @@ class Handler(BaseHTTPRequestHandler):
                                         "source_id": source["id"], "needs_review": False,
                                         "message": "该原文链接已在此事件中归档；已补记检索平台（" + "、".join(labels.get(x, x) for x in providers) + "），不重复计为独立证据。"})
                         return
+                if not bailian_status().get("configured"):
+                    self.send_json({"error": "model_not_configured", "message": "尚未配置阿里云百炼模型。"}, 503)
+                    return
                 try:
                     analysis = analyze_candidate_with_bailian(candidate, event_candidates)
                 except RuntimeError as error:
@@ -941,10 +941,11 @@ class Handler(BaseHTTPRequestHandler):
                     # the excerpt. It records only that the source reported the quote,
                     # assigns weak weight, and can never change the event conclusion.
                     title_parts = re.split(r"[：:]", str(candidate.get("title", "")), maxsplit=1)
+                    candidate_title = str(candidate.get("title", ""))
                     excerpt = str(candidate.get("excerpt", ""))
                     quote = title_parts[1].strip() if len(title_parts) == 2 else ""
                     is_reported_news = candidate.get("source_type") == "新闻"
-                    rumor_or_forecast = re.search(r"传闻|网传|据传|疑似|或将|有望|预计|可能", quote)
+                    rumor_or_forecast = re.search(r"传闻|网传|据传|疑似|或将|有望|预计|可能|市场消息|传出", candidate_title + " " + quote)
                     if is_reported_news and 8 <= len(quote) <= 80 and quote in excerpt and not rumor_or_forecast:
                         entity_name = title_parts[0].strip()
                         analysis["claims"] = [{

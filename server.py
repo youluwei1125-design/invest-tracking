@@ -414,26 +414,28 @@ def find_event_matches(db: sqlite3.Connection, payload: dict) -> list[dict]:
         if not entity_match and normalized_name:
             entity_match = normalized_name in re.sub(r"\s+", "", reference_text).lower()
         # A shared company name alone is never enough to merge separate incidents.
-        if len(title_overlap) < 2 and len(content_overlap) < 3 and not (ticker_match and len(title_overlap) >= 1):
+        # Candidate retrieval favors recall; the model still validates whether
+        # the candidate describes this exact incident before it is merged.
+        if len(title_overlap) < 2 and len(content_overlap) < 2 and not (ticker_match and len(title_overlap) >= 1):
             continue
 
         reasons = []
         rank = 0
         if ticker_match:
             reasons.append("证券代码一致")
-            rank += 1000
+            rank += 20
         if entity_match:
             reasons.append("主体名称出现在事件或既有材料中")
-            rank += 800
+            rank += 10
         if title_overlap:
             reasons.append("标题主题词重合：" + "、".join(sorted(title_overlap)[:4]))
-            rank += min(len(title_overlap), 20) * 10
+            rank += min(len(title_overlap), 20) * 100
         if content_overlap and not title_overlap:
             reasons.append("内容主题词重合：" + "、".join(sorted(content_overlap)[:4]))
-            rank += min(len(content_overlap), 20) * 5
+            rank += min(len(content_overlap), 20) * 50
         elif not title_overlap and not content_overlap and overlap:
             reasons.append("材料内容与既有事件主题词重合：" + "、".join(sorted(overlap)[:4]))
-            rank += min(len(overlap), 20) * 5
+            rank += min(len(overlap), 20) * 50
         if category and category == event["category"]:
             reasons.append("事件类型一致")
             rank += 5
@@ -910,13 +912,16 @@ class Handler(BaseHTTPRequestHandler):
                             (match["event"]["id"],),
                         )]
                     candidate_url = str(candidate.get("original_url") or "").strip()
-                    duplicate_source = next((
-                        (match, source) for match in event_candidates
-                        for source in match.get("evidence_context", [])
-                        if candidate_url and candidate_url == str(source.get("original_url") or "").strip()
-                    ), None)
-                    if duplicate_source:
-                        match, source = duplicate_source
+                    existing_source = db.execute(
+                        """SELECT s.id, s.event_id, s.retrieval_provider, e.title AS event_title
+                           FROM sources s JOIN events e ON e.id = s.event_id
+                           WHERE s.original_url = ? AND e.demo_data = 0
+                           ORDER BY s.captured_at DESC LIMIT 1""",
+                        (candidate_url,),
+                    ).fetchone() if candidate_url else None
+                    if existing_source:
+                        source = dict(existing_source)
+                        event_id = source["event_id"]
                         providers = [part.strip() for part in str(source.get("retrieval_provider") or "").split(",") if part.strip()]
                         provider = str(candidate.get("provider") or "").strip()
                         if provider and provider not in providers:
@@ -925,10 +930,10 @@ class Handler(BaseHTTPRequestHandler):
                             db.execute("UPDATE sources SET retrieval_provider = ? WHERE id = ?",
                                        (",".join(providers), source["id"]))
                             db.execute("UPDATE intake_candidates SET status = '已归档', event_id = ? WHERE id = ? AND status = '待研判'",
-                                       (match["event"]["id"], candidate_id))
+                                       (event_id, candidate_id))
                         labels = {"ifind": "iFinD", "fuyao": "扶摇"}
                         self.send_json({"candidate_id": candidate_id, "processed": True, "duplicate_source": True,
-                                        "event_id": match["event"]["id"],
+                                        "event_id": event_id, "event_title": source["event_title"],
                                         "source_id": source["id"], "needs_review": False,
                                         "message": "该原文链接已在此事件中归档；已补记检索平台（" + "、".join(labels.get(x, x) for x in providers) + "），不重复计为独立证据。"})
                         return
@@ -988,6 +993,26 @@ class Handler(BaseHTTPRequestHandler):
                             analysis["new_event_entity_name"] = entity_name
                             analysis["new_event_ticker"] = str(candidate.get("ticker") or "")
                         claims = analysis["claims"]
+                # Preserve explicit event evolution in the review queue. A strong,
+                # source-backed update/denial/correction/expiry relation should map
+                # to the corresponding proposed status; confirmation remains manual.
+                relation_status = {"更新": "已更新", "否认": "已否认", "更正": "已更正", "过期": "已过期"}
+                state_change = analysis.get("state_change")
+                state_claim_index = analysis.get("state_claim_index", -1)
+                if matched_event_id and state_change == "no_change":
+                    state_claim_index = next((index for index, item in enumerate(claims)
+                                              if item.get("relation") in relation_status
+                                              and item.get("evidence_weight") == "强"), -1)
+                    if state_claim_index >= 0:
+                        analysis.update({"state_change": "update", "state_claim_index": state_claim_index,
+                                         "proposed_status": relation_status[claims[state_claim_index]["relation"]],
+                                         "proposed_conclusion": claims[state_claim_index]["claim_text"],
+                                         "reason": "材料以强证据支持事件更新、否认、更正或过期；已生成结论建议，仍需人工确认后生效。"})
+                elif (matched_event_id and state_change == "update" and isinstance(state_claim_index, int)
+                      and 0 <= state_claim_index < len(claims)):
+                    selected_claim = claims[state_claim_index]
+                    if selected_claim.get("evidence_weight") == "强" and selected_claim.get("relation") in relation_status:
+                        analysis["proposed_status"] = relation_status[selected_claim["relation"]]
                 create_event = not matched_event_id
                 if create_event and not str(analysis.get("new_event_title", "")).strip():
                     self.send_json({"candidate_id": candidate_id, "processed": False, "analysis": analysis,

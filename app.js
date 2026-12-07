@@ -42,25 +42,38 @@ async function api(path, options = {}) {
 
 function setView(view) {
   state.view = view;
+  if (window.location.hash !== `#${view}`) window.history.replaceState(null, "", `#${view}`);
   document.querySelectorAll(".nav-item").forEach(link => link.classList.toggle("active", link.dataset.view === view));
   renderView();
 }
 document.querySelectorAll("[data-view]").forEach(link => link.addEventListener("click", event => {
   event.preventDefault(); setView(link.dataset.view);
 }));
-// Internal intake route for integration checks; it is intentionally omitted from user navigation.
+// Keep the update route directly addressable for demos and reloads.
 if (window.location.hash === "#inbox") state.view = "inbox";
 
 function heading(kicker, title, subtitle, action = "") {
   return `<div class="page-heading"><div><div class="eyebrow">${kicker}</div><h1>${title}</h1><p>${subtitle}</p></div>${action}</div>`;
 }
 function banner() {
-  return `<div class="demo-banner"><span class="banner-icon">!</span><div><strong>本地演示环境</strong><span>页面含构造场景与真实来源样例；来源缺项会明确标出，状态变化需经过最终确认。</span></div><span class="banner-tag">DEMO</span></div>`;
+  return `<div class="demo-banner"><span class="banner-icon">!</span><div><strong>产品演示</strong><span>包含构造场景与真实来源样例；来源缺项会明确标出，结论变化需经过最终确认。</span></div><span class="banner-tag">DEMO</span></div>`;
 }
-function addSourceButton(label = "＋ 手动补充证据") {
-  return `<button class="button button-secondary" id="add-source">${label}</button>`;
+function showProcessResult(result, prefix = "") {
+  const notice = document.querySelector("#intake-notice");
+  if (!notice) return;
+  const event = state.events.find(item => item.id === result.event_id);
+  const action = result.needs_review
+    ? '<button class="text-button" data-open-review>查看结论建议</button>'
+    : event ? `<button class="text-button" data-open-event="${escapeHtml(event.id)}">查看归并事件</button>` : "";
+  notice.innerHTML = `<div class="${result.processed ? "provider-results-head" : "provider-error"}">${escapeHtml(prefix)} ${escapeHtml(result.message || "分析完成。")} ${result.needs_review ? "请确认结论建议后生效。" : ""}${action}</div>`;
+  notice.querySelector("[data-open-review]")?.addEventListener("click", () => setView("reviews"));
+  notice.querySelector("[data-open-event]")?.addEventListener("click", eventClick => {
+    state.selectedId = eventClick.currentTarget.dataset.openEvent;
+    setView("events");
+  });
 }
 function renderView() {
+  document.querySelectorAll(".nav-item[data-view]").forEach(link => link.classList.toggle("active", link.dataset.view === state.view));
   if (state.view === "events") renderEventsView();
   if (state.view === "inbox") renderInboxView();
   if (state.view === "reviews") renderReviewsView();
@@ -99,16 +112,16 @@ function renderReviewsView() {
 
 function renderEventsView() {
   const totalSources = state.events.reduce((sum, event) => sum + (event.source_count || 0), 0);
-  root.innerHTML = `${heading("INTELLIGENCE / EVENT MONITOR", "投资事件", "沿材料来源、事实变化与证据冲突跟踪事件", addSourceButton())}${banner()}
+  root.innerHTML = `${heading("INTELLIGENCE / EVENT MONITOR", "投资事件", "沿材料来源、事实变化与证据冲突跟踪事件", '<button class="button button-primary" id="update-intelligence">更新资讯</button>')}${banner()}
     <div class="stats-row">
       <div class="stat-card"><span>追踪事件</span><strong>${state.events.length}</strong><small>本地事件库</small></div>
       <div class="stat-card"><span>待核实/有冲突</span><strong>${state.events.filter(e => ["待核实", "存在冲突"].includes(e.status)).length}</strong><small>结论尚需关注</small></div>
       <div class="stat-card"><span>来源材料</span><strong>${totalSources}</strong><small>跨类型归集</small></div>
-      <div class="stat-card"><span>数据状态</span><strong class="status-ok">本地可用</strong><small>构造数据数据库</small></div>
+      <div class="stat-card"><span>数据状态</span><strong class="status-ok">可用</strong><small>演示事件库</small></div>
     </div>
     <div class="content-grid"><section class="panel event-panel"><div class="panel-heading"><div><h2>事件列表</h2><p>选择事件查看证据及版本变化</p></div><span class="count-pill">${state.events.length}</span></div><div class="event-list" id="event-list"></div></section><section class="panel detail-panel" id="event-detail"></section></div>
     <footer class="disclaimer">事实、观点、推测与传闻分开展示。信息梳理不构成涨跌预测或投资建议。</footer>`;
-  document.querySelector("#add-source").addEventListener("click", () => openSourceDialog());
+  document.querySelector("#update-intelligence").addEventListener("click", () => setView("inbox"));
   const list = document.querySelector("#event-list");
   if (!state.events.length) list.innerHTML = '<div class="empty-state">暂无事件。先录入一条来源材料，系统会为其建立事件。</div>';
   else {
@@ -140,6 +153,9 @@ function renderEventDetail(event) {
 
 function renderInboxView() {
   const ifindRange = defaultQueryRange();
+  const defaultTicker = state.watchlist[0]?.ticker || "300033.SZ";
+  const watchTickers = state.watchlist.map(item => `<option value="${escapeHtml(item.ticker)}">${escapeHtml(item.name)}</option>`).join("");
+  const watchNames = state.watchlist.map(item => `<option value="${escapeHtml(item.name)}"></option>`).join("");
   const providerCards = state.providers.map(provider => {
     const label = provider.state === "connected" ? "已连接" : provider.configured ? "已配置待验证" : "未连接";
     return `<span class="provider-pill"><i class="provider-dot ${provider.configured ? "ready" : "offline"}"></i>${escapeHtml(provider.name)} · ${label}</span>`;
@@ -150,13 +166,11 @@ function renderInboxView() {
     const original = candidate.original_url ? `<a href="${escapeHtml(candidate.original_url)}" target="_blank" rel="noreferrer">打开原文 ↗</a>` : '<span class="missing-source-link">原文链接未返回</span>';
     return `<article class="inbox-card"><div class="inbox-card-top"><span class="source-type ${typeClass[candidate.source_type] || ""}">${escapeHtml(candidate.source_type)}</span><span class="inbox-provider">检索平台：${escapeHtml(candidate.provider === "fuyao" ? "扶摇" : "iFinD")}</span><span class="inbox-time">抓取 ${formatTime(candidate.captured_at)}</span></div><h3>${escapeHtml(candidate.title || "未返回标题")}</h3><div class="inbox-publisher">原始发布方：${escapeHtml(candidate.source_name)}${candidate.ticker ? ` · 标的 ${escapeHtml(candidate.ticker)}` : ""} · 披露 ${formatTime(candidate.published_at)}</div><p class="inbox-excerpt">${escapeHtml(candidate.excerpt || "未返回内容片段")}</p><div class="inbox-source-link">${original}</div>${related}<div class="inbox-matches">${matchLines}</div><div class="inbox-actions"><button class="button button-primary" data-process-candidate="${escapeHtml(candidate.id)}">AI 识别并归档</button><button class="text-button" data-review-candidate="${escapeHtml(candidate.id)}">手动修正</button><button class="text-button danger" data-dismiss-candidate="${escapeHtml(candidate.id)}">忽略材料</button></div></article>`;
   }).join("");
-  root.innerHTML = `${heading("INTELLIGENCE / MATERIAL INBOX", "待研判材料", "多平台候选集中查看；核对原文、关联事件，再进入事件证据时间线", addSourceButton("＋ 手动补充证据"))}${banner()}
-    <section class="inbox-tools"><div class="provider-pills">${providerCards}</div><div class="intake-queries"><form class="provider-query" id="fuyao-query"><div><strong>从扶摇获取个股新闻</strong><span>按证券代码检索并加入待研判列表。</span></div><input name="thscode" value="300033.SZ" aria-label="证券代码" placeholder="300033.SZ"/><button class="button button-secondary" type="submit" ${state.providers.find(p => p.id === "fuyao")?.configured ? "" : "title=请先配置扶摇APIKey"}>查询</button></form>
-      <form class="provider-query ifind-query" id="ifind-query"><div><strong>从 iFinD 获取新闻或公告</strong><span>候选片段进入同一个待研判列表；原文链接缺失时会标明。</span></div><select name="tool" aria-label="材料类型"><option value="search_news">新闻资讯</option><option value="search_notice">上市公司公告</option></select><input class="ifind-query-text" name="query" required maxlength="500" aria-label="检索内容" placeholder="例如：公司名称 + 事件关键词"/><label>开始日期<input name="time_start" type="date" required value="${ifindRange.start}"/></label><label>结束日期<input name="time_end" type="date" required value="${ifindRange.end}"/></label><label>条数<input name="size" type="number" min="1" max="20" value="5" required/></label><button class="button button-secondary" type="submit" ${state.providers.find(p => p.id === "ifind")?.configured ? "" : "title=请先配置iFinD官方Skill"}>查询</button></form></div><div id="intake-notice"></div></section>
-    <section class="panel inbox-panel"><div class="panel-heading"><div><h2>候选队列</h2><p>相似材料会保留各自来源；确认归属后进入事件时间线</p></div><span class="count-pill">${state.inbox.length} 条待研判</span></div>${candidateCards || '<div class="empty-state">队列为空。可从扶摇或 iFinD 查询，候选会自动暂存到这里。</div>'}</section>
-    <div class="workflow-hint"><strong>内部接入说明</strong><span>该候选列表用于开发期间检查原始接入返回，不是普通用户的研判步骤。正式主流程应由系统完成材料识别与事件归并，只把结论变化送至「结论待确认」。</span></div>`;
-  document.querySelector("#add-source").addEventListener("click", () => openSourceDialog());
-  async function processOneNewCandidate(items, providerName, notice, baseText) {
+  root.innerHTML = `${heading("INTELLIGENCE / SOURCE UPDATE", "更新事件资讯", "发起一次来源查询；系统自动识别材料、匹配已有事件并归档，只有可能改变当前结论时才需要你确认")}${banner()}
+    <section class="inbox-tools"><div class="provider-pills">${providerCards}</div><div class="intake-queries"><form class="provider-query" id="fuyao-query"><div><strong>扶摇 · 个股新闻</strong><span>按关注标的代码获取相关新闻并自动归入事件。</span></div><input name="thscode" list="watch-tickers" value="${escapeHtml(defaultTicker)}" aria-label="证券代码" placeholder="300033.SZ"/><datalist id="watch-tickers">${watchTickers}</datalist><button class="button button-secondary" type="submit" ${state.providers.find(p => p.id === "fuyao")?.configured ? "" : "title=请先配置扶摇APIKey"}>更新</button></form>
+      <form class="provider-query ifind-query" id="ifind-query"><div><strong>iFinD · 新闻或公告</strong><span>系统会识别材料类型、匹配事件并保留原文链接和时间。</span></div><select name="tool" aria-label="材料类型"><option value="search_news">新闻资讯</option><option value="search_notice">上市公司公告</option></select><input class="ifind-query-text" name="query" list="watch-names" required maxlength="500" aria-label="检索内容" placeholder="关注标的名称 + 事件关键词"/><datalist id="watch-names">${watchNames}</datalist><label>开始日期<input name="time_start" type="date" required value="${ifindRange.start}"/></label><label>结束日期<input name="time_end" type="date" required value="${ifindRange.end}"/></label><label>条数<input name="size" type="number" min="1" max="20" value="5" required/></label><button class="button button-secondary" type="submit" ${state.providers.find(p => p.id === "ifind")?.configured ? "" : "title=请先配置iFinD官方Skill"}>更新</button></form></div><div id="intake-notice"></div></section>
+    <details class="panel inbox-panel internal-queue"><summary><span><strong>系统处理队列</strong><small>无需逐条研判；用于查看暂未自动归档的候选材料</small></span><span class="count-pill">${state.inbox.length} 条</span></summary><div class="internal-queue-list">${candidateCards || '<div class="empty-state">当前没有待处理候选。</div>'}</div></details>`;
+  async function processOneNewCandidate(items, notice, baseText) {
     const candidate = items.find(item => item.status === "待研判");
     if (!candidate || !state.providers.find(provider => provider.id === "bailian")?.configured) {
       notice.innerHTML = `<div class="provider-results-head">${escapeHtml(baseText)} 尚无可自动处理的新候选或百炼未配置，材料保留在内部队列。</div>`;
@@ -166,7 +180,7 @@ function renderInboxView() {
     try {
       const result = await api("/api/ai/process", { method: "POST", body: JSON.stringify({ candidate_id: candidate.id }) });
       await refreshData();
-      notice.innerHTML = `<div class="${result.processed ? "provider-results-head" : "provider-error"}">${escapeHtml(baseText)} ${escapeHtml(result.message || "处理完成。")}${result.processed && result.needs_review ? "请到「结论待确认」检查状态建议。" : ""}其余新候选仍在内部队列。</div>`;
+      showProcessResult(result, baseText);
     } catch (error) {
       notice.innerHTML = `<div class="provider-error">${escapeHtml(baseText)}已获取，但自动分析失败：${escapeHtml(error.message)}。材料留在内部队列，事件状态未改变。</div>`;
     }
@@ -182,8 +196,8 @@ function renderInboxView() {
       const items = data.items || [];
       const notice = document.querySelector("#intake-notice");
       const pending = items.filter(item => item.status === "待研判").length;
-      await processOneNewCandidate(items, "iFinD", notice, `查询完成，${items.length} 条候选中 ${pending} 条待处理。`);
-      if (data.provider_note) notice.innerHTML += `<div class="provider-results-head">${escapeHtml(data.provider_note)}</div>`;
+      await processOneNewCandidate(items, notice, `查询完成，${items.length} 条候选中 ${pending} 条待处理。`);
+      if (data.provider_note) { const current = document.querySelector("#intake-notice"); if (current) current.innerHTML += `<div class="provider-results-head">${escapeHtml(data.provider_note)}</div>`; }
     } catch (error) { results.innerHTML = `<div class="provider-error">iFinD 查询失败：${escapeHtml(error.message)}</div>`; }
   });
   document.querySelector("#fuyao-query").addEventListener("submit", async event => {
@@ -196,7 +210,7 @@ function renderInboxView() {
       const items = data.items || [];
       const notice = document.querySelector("#intake-notice");
       const pending = items.filter(item => item.status === "待研判").length;
-      await processOneNewCandidate(items, "扶摇", notice, `查询完成，${items.length} 条候选中 ${pending} 条待处理。`);
+      await processOneNewCandidate(items, notice, `查询完成，${items.length} 条候选中 ${pending} 条待处理。`);
     } catch (error) { results.innerHTML = `<div class="provider-error">扶摇调用失败：${escapeHtml(error.message)}</div>`; }
   });
   root.querySelectorAll("[data-review-candidate]").forEach(button => button.addEventListener("click", () => {
@@ -216,8 +230,8 @@ function renderInboxView() {
     if (notice) notice.innerHTML = '<div class="provider-message">系统正在核对原文、识别关键陈述并匹配现有事件；状态结论不会自动改写。</div>';
     try {
       const result = await api("/api/ai/process", { method: "POST", body: JSON.stringify({ candidate_id: candidateId }) });
-      if (notice) notice.innerHTML = `<div class="${result.processed ? "provider-results-head" : "provider-error"}">${escapeHtml(result.message || "分析完成。")}${result.processed && result.needs_review ? " 请到「结论待确认」检查建议。" : ""}</div>`;
       await refreshData();
+      showProcessResult(result);
     } catch (error) {
       if (notice) notice.innerHTML = `<div class="provider-error">AI 处理未完成：${escapeHtml(error.message)}。候选保留在内部队列，事件结论未改变。</div>`;
       button.disabled = false;

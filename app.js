@@ -153,7 +153,7 @@ function renderEventDetail(event) {
 
 function renderInboxView() {
   const ifindRange = defaultQueryRange();
-  const defaultTicker = state.watchlist[0]?.ticker || "300033.SZ";
+  const defaultTicker = state.watchlist.find(item => item.ticker && item.ticker !== "000000.SZ")?.ticker || "300033.SZ";
   const watchTickers = state.watchlist.map(item => `<option value="${escapeHtml(item.ticker)}">${escapeHtml(item.name)}</option>`).join("");
   const watchNames = state.watchlist.map(item => `<option value="${escapeHtml(item.name)}"></option>`).join("");
   const providerCards = state.providers.map(provider => {

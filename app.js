@@ -121,7 +121,7 @@ function renderEventDetail(event) {
     if (state.view !== "events" || data.id !== state.selectedId && state.selectedId) return;
     const sources = data.sources || [];
     const versions = data.versions || [];
-    detail.innerHTML = `<div class="detail-header"><div class="detail-kicker"><span>${escapeHtml(data.category)}</span><span class="dot-sep">·</span><span>${sources.length} 条来源材料</span></div>${statusChip(data.status)}</div>
+    detail.innerHTML = `<div class="detail-header"><div class="detail-kicker"><span>${escapeHtml(data.category)}</span><span class="dot-sep">·</span><span>${sources.length} 条来源材料</span><span class="dot-sep">·</span><span>事件更新时间 ${formatTime(data.updated_at)}</span></div>${statusChip(data.status)}</div>
       <h2>${escapeHtml(data.title)}</h2><div class="entity-row">${(data.entities || []).map(entity => `<span class="entity-chip">${escapeHtml(entity.name)} <small>${escapeHtml(entity.ticker || "")}</small></span>`).join("") || '<span class="entity-chip">暂未关联标的</span>'}<span class="relation-note">与关注标的的关联见「关注标的」</span></div>
       <div class="current-conclusion"><div class="conclusion-label"><span class="conclusion-icon">◉</span>当前状态 · ${escapeHtml(data.status)}</div><strong>${escapeHtml(data.status === "已否认" ? "相关信息已被否认，请以原始证据为准" : data.status === "已更正" ? "原有信息已更正，查看后续版本" : data.status === "存在冲突" ? "证据存在冲突，暂不形成单一结论" : data.status === "已过期" ? "材料已过期，当前状态需要重新核实" : "根据当前材料更新，结论仍需结合证据判断")}</strong><p>${escapeHtml(data.summary)}</p></div>
       <div class="timeline-heading"><div><h3>来源证据</h3><p>事件发生、披露、抓取和材料更新时间分别记录</p></div><button class="text-button" id="add-related-source">＋ 补充材料</button></div>
